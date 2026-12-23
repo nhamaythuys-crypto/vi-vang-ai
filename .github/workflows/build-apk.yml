@@ -3,7 +3,11 @@ name: Build Android APK
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -48,3 +52,20 @@ jobs:
           name: ViVangAI-release-apk
           path: ViVangAI-release.apk
           retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Vị Vàng AI ${{ github.ref_name }} (Android APK)
+          body: |
+            ### Tải về & cài đặt trên Android (Android 7.0+)
+            1. Bấm tải file **`ViVangAI-release.apk`** ở mục **Assets** bên dưới.
+            2. Mở file APK trên điện thoại và cho phép cài từ nguồn không xác định nếu Android hỏi.
+            3. Mở **Vị Vàng AI** → vào tab **Sổ tay** → dán **Gemini API Key** (lấy tại https://aistudio.google.com/apikey) → bấm **Kiểm tra** và **Lưu cài đặt**.
+
+            ### Tính năng nổi bật
+            - **Tạo Công Thức Chuẩn Tỷ Lệ Vàng**: Món ăn & thức uống toàn cầu, 6 trục vị giác, biểu đồ radar, tự động nhân/chia khẩu phần trực tiếp (`g/ml`), kèm 4 công thức mẫu offline.
+            - **Bếp Trưởng AI (Chat + STT/TTS)**: `gemini-4-hydrogen` (chọn được `neon`, `carbon`, `3.5-flash-lite`, `3.1-flash-lite`), ghi âm nói (`gemini-transcribe-1`), đọc giọng nói (`gemini-3.8-flash-lite-tts` / `gemini-3.8-flash-tts`).
+            - **Live Bếp Trưởng (Rảnh tay 2 chiều)**: `gemini-4-live` WebSocket thời gian thực, phụ đề trực tiếp & gắn ngữ cảnh công thức đang nấu.
+          files: ViVangAI-release.apk
