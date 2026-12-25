@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 import 'models/recipe.dart';
@@ -186,15 +187,18 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _generateRecipe({
     required String prompt,
-    required bool isDrink,
+    required String category,
     required String cuisineOrStyle,
     required String cookingStyle,
     required int servings,
     required TasteProfile targetTaste,
+    Uint8List? imageBytes,
+    String imageMimeType = 'image/jpeg',
+    String imageAnalysisMode = 'dish',
   }) async {
     if (!_settings.hasApiKey) {
       _showSnack(
-        'Bạn chưa nhập Gemini API key. Hãy vào tab Cài đặt để gắn key trước nhé!',
+        'Bạn chưa nhập Gemini API key. Hãy vào tab Sổ tay để gắn key trước nhé!',
         isError: true,
       );
       setState(() => _tabIndex = 3);
@@ -206,13 +210,15 @@ class _HomeShellState extends State<HomeShell> {
       final recipe = await _gemini.generateGoldenRecipe(
         settings: _settings,
         prompt: prompt,
-        isDrink: isDrink,
+        category: category,
         cuisineOrStyle: cuisineOrStyle,
         cookingStyle: cookingStyle,
         servings: servings,
         targetTaste: targetTaste,
+        imageBytes: imageBytes,
+        imageMimeType: imageMimeType,
+        imageAnalysisMode: imageAnalysisMode,
       );
-      // Automatically keep newest AI recipes in saved list
       setState(() {
         _savedRecipes.insert(0, recipe);
       });
@@ -235,7 +241,7 @@ class _HomeShellState extends State<HomeShell> {
       try {
         final wavBytes = await _audio.stopRecordingWav();
         if (wavBytes == null || wavBytes.length < 1000) {
-          _showSnack('Chưa thu được giọng nói rõ. Bạn thử giữ/nói lại nhé.');
+          _showSnack('Chưa thu được giọng nói rõ. Bạn thử nói lại nhé.');
           return null;
         }
         final text = await _gemini.transcribeAudio(
@@ -256,7 +262,8 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     if (!_settings.hasApiKey) {
-      _showSnack('Hãy nhập Gemini API key ở tab Cài đặt để dùng nhận diện giọng nói.',
+      _showSnack(
+          'Hãy nhập Gemini API key ở tab Sổ tay để dùng nhận diện giọng nói.',
           isError: true);
       setState(() => _tabIndex = 3);
       return null;
@@ -272,9 +279,13 @@ class _HomeShellState extends State<HomeShell> {
     return null;
   }
 
-  Future<void> _sendChatMessage(String text) async {
+  Future<void> _sendChatMessage(
+    String text, {
+    Uint8List? imageBytes,
+    String imageMimeType = 'image/jpeg',
+  }) async {
     if (!_settings.hasApiKey) {
-      _showSnack('Hãy nhập Gemini API key ở tab Cài đặt để trò chuyện cùng AI.',
+      _showSnack('Hãy nhập Gemini API key ở tab Sổ tay để trò chuyện cùng AI.',
           isError: true);
       setState(() => _tabIndex = 3);
       return;
@@ -285,6 +296,7 @@ class _HomeShellState extends State<HomeShell> {
       isUser: true,
       text: text,
       timestamp: DateTime.now(),
+      hasImage: imageBytes != null,
     );
     setState(() {
       _chatMessages.add(userMsg);
@@ -297,6 +309,8 @@ class _HomeShellState extends State<HomeShell> {
         settings: _settings,
         message: text,
         previousInteractionId: _lastInteractionId,
+        imageBytes: imageBytes,
+        imageMimeType: imageMimeType,
       );
       _lastInteractionId = result.interactionId;
       final aiMsg = ChatMessage(

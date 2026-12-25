@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import '../data/culinary_catalog.dart';
 import '../models/recipe.dart';
 import '../theme.dart';
 
@@ -10,11 +13,14 @@ class StudioScreen extends StatefulWidget {
   final List<Recipe> sampleRecipes;
   final Future<void> Function({
     required String prompt,
-    required bool isDrink,
+    required String category,
     required String cuisineOrStyle,
     required String cookingStyle,
     required int servings,
     required TasteProfile targetTaste,
+    Uint8List? imageBytes,
+    String imageMimeType,
+    String imageAnalysisMode,
   }) onGenerate;
   final Future<String?> Function() onToggleVoicePrompt;
   final void Function(Recipe recipe) onOpenRecipe;
@@ -39,60 +45,25 @@ class StudioScreen extends StatefulWidget {
 
 class _StudioScreenState extends State<StudioScreen> {
   final TextEditingController _promptCtrl = TextEditingController();
-  bool _isDrink = false;
+  final ImagePicker _picker = ImagePicker();
+
+  String _category = 'food'; // 'food' | 'drink' | 'infusion'
   int _servings = 2;
-  String _selectedCuisine = 'Việt Nam';
+  String _selectedCuisine = kFoodCuisines.first;
   String _selectedStyle = 'Chuẩn vị gốc';
   bool _showTasteTuning = false;
   TasteProfile _targetTaste = TasteProfile.balancedFood;
 
-  static const _foodCuisines = [
-    'Việt Nam',
-    'Nhật Bản',
-    'Hàn Quốc',
-    'Thái Lan',
-    'Trung Hoa',
-    'Ý (Italia)',
-    'Pháp',
-    'Mexico',
-    'Ấn Độ',
-    'Trung Đông',
-    'Tây Ban Nha',
-    'Sáng tạo Quốc tế',
-  ];
-
-  static const _drinkStyles = [
-    'Cocktail cổ điển',
-    'Mocktail tươi mát',
-    'Cà phê đặc sản',
-    'Trà sữa / Trà trái cây',
-    'Nước ép / Smoothie',
-    'Trà truyền thống thế giới',
-    'Signature Bar',
-    'Đồ uống lên men / Detox',
-  ];
+  Uint8List? _imageBytes;
+  String _imageMimeType = 'image/jpeg';
+  String _imageAnalysisMode = 'dish'; // 'dish' | 'ingredients'
 
   static const _cookingStyles = [
     'Chuẩn vị gốc',
+    'Chi tiết cho người mới',
     'Tối giản tại nhà',
     'Fine dining / Signature',
     'Ít đường / Healthy',
-  ];
-
-  static const _foodSuggestions = [
-    'Bò lúc lắc sốt tiêu đen mật ong',
-    'Mì Ramen Shoyu nước trong béo vừa',
-    'Pad Thai tôm chuẩn vị chua cay ngọt mặn',
-    'Bò bít tết sốt bơ tỏi thảo mộc Pháp',
-    'Sốt pesto húng quế & mì Ý tươi',
-  ];
-
-  static const _drinkSuggestions = [
-    'Matcha latte kem mặn cân bằng vị đắng ngọt',
-    'Mojito chanh vàng bạc hà tươi ít đường',
-    'Negroni biến tấu cam máu dễ uống',
-    'Trà đào cam sả ủ lạnh chuẩn quán specialty',
-    'Espresso Tonic bưởi hồng sảng khoái',
   ];
 
   @override
@@ -101,24 +72,88 @@ class _StudioScreenState extends State<StudioScreen> {
     super.dispose();
   }
 
-  void _switchCategory(bool drink) {
+  List<String> get _currentTabs {
+    switch (_category) {
+      case 'drink':
+        return kDrinkStyles;
+      case 'infusion':
+        return kInfusionStyles;
+      default:
+        return kFoodCuisines;
+    }
+  }
+
+  String get _servingUnit {
+    if (_category == 'infusion') return 'lít';
+    if (_category == 'drink') return 'ly';
+    return 'phần';
+  }
+
+  TasteProfile get _defaultTaste => TasteProfile.defaultForCategory(_category);
+
+  bool get _isTasteModified => !_targetTaste.isCloseTo(_defaultTaste);
+
+  void _switchCategory(String category) {
     setState(() {
-      _isDrink = drink;
-      _selectedCuisine = drink ? _drinkStyles.first : _foodCuisines.first;
-      _targetTaste = drink ? TasteProfile.balancedDrink : TasteProfile.balancedFood;
-      _servings = drink ? 1 : 2;
+      _category = category;
+      _selectedCuisine = _currentTabs.first;
+      _targetTaste = TasteProfile.defaultForCategory(category);
+      _servings = category == 'drink' ? 1 : 2;
     });
+  }
+
+  void _resetTasteToDefault() {
+    setState(() {
+      _targetTaste = _defaultTaste;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        duration: Duration(seconds: 2),
+        content: Text('Đã đưa 6 trục vị giác về Tỷ lệ vàng mặc định'),
+      ),
+    );
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    try {
+      final picked = await _picker.pickImage(
+        source: source,
+        maxWidth: 1280,
+        maxHeight: 1280,
+        imageQuality: 84,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      final lower = picked.path.toLowerCase();
+      String mime = 'image/jpeg';
+      if (lower.endsWith('.png')) {
+        mime = 'image/png';
+      } else if (lower.endsWith('.webp')) {
+        mime = 'image/webp';
+      }
+      if (!mounted) return;
+      setState(() {
+        _imageBytes = bytes;
+        _imageMimeType = mime;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.terracotta,
+          content: Text('Không mở được ảnh: $e'),
+        ),
+      );
+    }
   }
 
   Future<void> _handleGenerate() async {
     final prompt = _promptCtrl.text.trim();
-    if (prompt.isEmpty) {
+    if (prompt.isEmpty && _imageBytes == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        const SnackBar(
           content: Text(
-            _isDrink
-                ? 'Hãy nhập hoặc nói tên thức uống / nguyên liệu bạn muốn pha nhé.'
-                : 'Hãy nhập hoặc nói tên món ăn / nguyên liệu bạn muốn nấu nhé.',
+            'Hãy nhập tên món/đồ uống, nói bằng micro, chọn gợi ý đặc trưng hoặc đính kèm 1 tấm ảnh nhé.',
           ),
         ),
       );
@@ -127,18 +162,32 @@ class _StudioScreenState extends State<StudioScreen> {
     FocusScope.of(context).unfocus();
     await widget.onGenerate(
       prompt: prompt,
-      isDrink: _isDrink,
+      category: _category,
       cuisineOrStyle: _selectedCuisine,
       cookingStyle: _selectedStyle,
       servings: _servings,
       targetTaste: _targetTaste,
+      imageBytes: _imageBytes,
+      imageMimeType: _imageMimeType,
+      imageAnalysisMode: _imageAnalysisMode,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final cuisines = _isDrink ? _drinkStyles : _foodCuisines;
-    final suggestions = _isDrink ? _drinkSuggestions : _foodSuggestions;
+    final tabs = _currentTabs;
+    final suggestions =
+        kSignatureSuggestions[_selectedCuisine] ?? const <String>[];
+    final isDrink = _category == 'drink';
+    final isInfusion = _category == 'infusion';
+
+    final filteredSamples = widget.sampleRecipes.where((r) {
+      if (_category == 'food') return r.category == 'food';
+      if (_category == 'drink') return r.category == 'drink';
+      return r.category == 'infusion';
+    }).toList();
+    final samplesToShow =
+        filteredSamples.isNotEmpty ? filteredSamples : widget.sampleRecipes;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
@@ -157,10 +206,15 @@ class _StudioScreenState extends State<StudioScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
                       color: AppColors.goldBright.withValues(alpha: 0.2),
                       borderRadius: BorderRadius.circular(20),
@@ -172,37 +226,38 @@ class _StudioScreenState extends State<StudioScreen> {
                             size: 13, color: AppColors.goldBright),
                         SizedBox(width: 5),
                         Text(
-                          'TỶ LỆ VÀNG VỊ GIÁC',
+                          'TỶ LỆ VÀNG · v1.1',
                           style: TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w800,
-                            letterSpacing: 1.0,
+                            letterSpacing: 0.8,
                             color: AppColors.goldBright,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const Spacer(),
                   if (!widget.settings.hasApiKey)
                     TextButton.icon(
                       style: TextButton.styleFrom(
                         foregroundColor: const Color(0xFFFBE7B5),
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
                         minimumSize: Size.zero,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                       onPressed: widget.onOpenSettings,
                       icon: const Icon(Icons.key_rounded, size: 15),
-                      label: const Text('Gắn API key', style: TextStyle(fontSize: 12)),
+                      label: const Text('Gắn API key',
+                          style: TextStyle(fontSize: 12)),
                     ),
                 ],
               ),
               const SizedBox(height: 12),
               const Text(
-                'Sáng tạo mọi món ăn & thức uống trên thế giới',
+                'Sáng tạo mọi món ăn, thức uống & rượu ngâm Đông – Tây',
                 style: TextStyle(
-                  fontSize: 22,
+                  fontSize: 21,
                   fontWeight: FontWeight.w800,
                   color: Colors.white,
                   height: 1.24,
@@ -210,15 +265,15 @@ class _StudioScreenState extends State<StudioScreen> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Định lượng chuẩn g/ml cân bằng Ngọt · Mặn · Chua · Đắng · Umami · Hương thơm.',
+                'Chụp ảnh phân tích công thức · đầy đủ gia vị & đơn vị muỗng/chén/g/ml · hướng dẫn chi tiết cho người mới.',
                 style: TextStyle(
-                  fontSize: 13,
-                  color: Colors.white.withValues(alpha: 0.78),
+                  fontSize: 12.8,
+                  color: Colors.white.withValues(alpha: 0.8),
                   height: 1.38,
                 ),
               ),
               const SizedBox(height: 16),
-              // Food / Drink Segmented Switch
+              // 3-way Segmented Switch
               Container(
                 padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
@@ -231,16 +286,24 @@ class _StudioScreenState extends State<StudioScreen> {
                       child: _ModeTab(
                         label: 'Món ăn',
                         icon: Icons.restaurant_rounded,
-                        selected: !_isDrink,
-                        onTap: () => _switchCategory(false),
+                        selected: _category == 'food',
+                        onTap: () => _switchCategory('food'),
                       ),
                     ),
                     Expanded(
                       child: _ModeTab(
                         label: 'Thức uống',
                         icon: Icons.local_bar_rounded,
-                        selected: _isDrink,
-                        onTap: () => _switchCategory(true),
+                        selected: _category == 'drink',
+                        onTap: () => _switchCategory('drink'),
+                      ),
+                    ),
+                    Expanded(
+                      child: _ModeTab(
+                        label: 'Ngâm rượu',
+                        icon: Icons.wine_bar_rounded,
+                        selected: _category == 'infusion',
+                        onTap: () => _switchCategory('infusion'),
                       ),
                     ),
                   ],
@@ -249,9 +312,170 @@ class _StudioScreenState extends State<StudioScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
 
-        // Prompt Input + Voice STT
+        // Multimodal Photo Recipe Analyzer Card
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.camera_enhance_rounded,
+                        size: 18, color: AppColors.goldDeep),
+                    SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        'Phân tích ảnh → Công thức Tỷ lệ vàng',
+                        style: TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Chụp món/ly đồ uống hoặc nguyên liệu sẵn có trong bếp để AI tự lên công thức chuẩn vị.',
+                  style: TextStyle(
+                      fontSize: 12, color: AppColors.textSecondary, height: 1.3),
+                ),
+                const SizedBox(height: 10),
+                if (_imageBytes == null)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _pickImage(ImageSource.camera),
+                          icon: const Icon(Icons.photo_camera_rounded,
+                              size: 18, color: AppColors.goldDeep),
+                          label: const Text('Chụp ảnh',
+                              style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _pickImage(ImageSource.gallery),
+                          icon: const Icon(Icons.photo_library_rounded,
+                              size: 18, color: AppColors.herb),
+                          label: const Text('Tải ảnh từ máy',
+                              style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                    ],
+                  )
+                else ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: Image.memory(
+                          _imageBytes!,
+                          width: 92,
+                          height: 92,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Chế độ phân tích ảnh:',
+                              style: TextStyle(
+                                  fontSize: 12.2, fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('Tái tạo món/ly',
+                                      style: TextStyle(fontSize: 11.5)),
+                                  selected: _imageAnalysisMode == 'dish',
+                                  selectedColor: AppColors.espresso,
+                                  labelStyle: TextStyle(
+                                    color: _imageAnalysisMode == 'dish'
+                                        ? Colors.white
+                                        : AppColors.textPrimary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  showCheckmark: false,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) => setState(
+                                      () => _imageAnalysisMode = 'dish'),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('Từ nguyên liệu',
+                                      style: TextStyle(fontSize: 11.5)),
+                                  selected: _imageAnalysisMode == 'ingredients',
+                                  selectedColor: AppColors.herb,
+                                  labelStyle: TextStyle(
+                                    color: _imageAnalysisMode == 'ingredients'
+                                        ? Colors.white
+                                        : AppColors.textPrimary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  showCheckmark: false,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) => setState(
+                                      () => _imageAnalysisMode = 'ingredients'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () =>
+                                      _pickImage(ImageSource.gallery),
+                                  icon: const Icon(Icons.swap_horiz_rounded,
+                                      size: 16),
+                                  label: const Text('Đổi ảnh',
+                                      style: TextStyle(fontSize: 12)),
+                                ),
+                                const SizedBox(width: 14),
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: AppColors.terracotta,
+                                    padding: EdgeInsets.zero,
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () =>
+                                      setState(() => _imageBytes = null),
+                                  icon: const Icon(Icons.close_rounded,
+                                      size: 16),
+                                  label: const Text('Gỡ ảnh',
+                                      style: TextStyle(fontSize: 12)),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Prompt Input + Voice STT + World Tabs & Signature Suggestions
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -259,10 +483,13 @@ class _StudioScreenState extends State<StudioScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _isDrink
-                      ? 'Bạn muốn pha thức uống gì?'
-                      : 'Bạn muốn tạo công thức món nào?',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                  isInfusion
+                      ? 'Bạn muốn ngâm loại rượu Đông – Tây nào?'
+                      : (isDrink
+                          ? 'Bạn muốn pha thức uống gì?'
+                          : 'Bạn muốn tạo công thức món nào?'),
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -271,9 +498,13 @@ class _StudioScreenState extends State<StudioScreen> {
                   maxLines: 4,
                   textInputAction: TextInputAction.done,
                   decoration: InputDecoration(
-                    hintText: _isDrink
-                        ? 'Ví dụ: Cocktail chanh leo với gin, ít ngọt, thơm thảo mộc...'
-                        : 'Ví dụ: Cá hồi áp chảo sốt bơ chanh kiểu Nhật cho 2 người...',
+                    hintText: _imageBytes != null
+                        ? 'Thêm ghi chú nếu cần (vd: ít ngọt, cay nhẹ, cho 4 người)...'
+                        : (isInfusion
+                            ? 'Ví dụ: Rượu mơ vàng Tây Bắc, Limoncello Ý, hoặc rượu táo mèo...'
+                            : (isDrink
+                                ? 'Ví dụ: Whiskey Sour mượt bọt, Matcha latte kem mặn...'
+                                : 'Ví dụ: Gà Kung Pao Tứ Xuyên, Cá hồi Teriyaki cho 2 người...')),
                     suffixIcon: Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: IconButton(
@@ -295,7 +526,8 @@ class _StudioScreenState extends State<StudioScreen> {
                                 if (text != null && text.isNotEmpty) {
                                   setState(() {
                                     _promptCtrl.text = text;
-                                    _promptCtrl.selection = TextSelection.fromPosition(
+                                    _promptCtrl.selection =
+                                        TextSelection.fromPosition(
                                       TextPosition(offset: text.length),
                                     );
                                   });
@@ -305,7 +537,8 @@ class _StudioScreenState extends State<StudioScreen> {
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
                               )
                             : Icon(
                                 widget.isRecordingPrompt
@@ -317,60 +550,115 @@ class _StudioScreenState extends State<StudioScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 10),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: suggestions
-                        .map((s) => Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: ActionChip(
-                                backgroundColor: AppColors.surfaceWarm,
-                                side: BorderSide.none,
-                                label: Text(
-                                  s,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AppColors.textPrimary,
-                                  ),
-                                ),
-                                onPressed: () => setState(() => _promptCtrl.text = s),
-                              ),
-                            ))
-                        .toList(),
-                  ),
-                ),
                 const SizedBox(height: 14),
                 Text(
-                  _isDrink ? 'Dòng đồ uống' : 'Nền ẩm thực thế giới',
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  isInfusion
+                      ? 'Dòng rượu ngâm Đông – Tây'
+                      : (isDrink ? 'Dòng đồ uống thế giới' : 'Nền ẩm thực thế giới'),
+                  style: const TextStyle(
+                      fontSize: 13.5, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 7,
                   runSpacing: 7,
-                  children: cuisines.map((c) {
+                  children: tabs.map((c) {
                     final selected = c == _selectedCuisine;
                     return ChoiceChip(
                       label: Text(
                         c,
                         style: TextStyle(
                           fontSize: 12,
-                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                          color: selected ? Colors.white : AppColors.textPrimary,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected
+                              ? Colors.white
+                              : AppColors.textPrimary,
                         ),
                       ),
                       selected: selected,
                       selectedColor: AppColors.espresso,
                       backgroundColor: AppColors.cream,
                       side: BorderSide(
-                        color: selected ? AppColors.espresso : AppColors.border,
+                        color:
+                            selected ? AppColors.espresso : AppColors.border,
                       ),
                       showCheckmark: false,
-                      onSelected: (_) => setState(() => _selectedCuisine = c),
+                      onSelected: (_) =>
+                          setState(() => _selectedCuisine = c),
                     );
                   }).toList(),
                 ),
+
+                // Dynamic Signature Suggestions for the currently selected tab!
+                if (suggestions.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceWarm.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppColors.gold.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.star_rounded,
+                                size: 16, color: AppColors.goldDeep),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                'Đặc trưng chuẩn tỷ lệ vàng: $_selectedCuisine',
+                                style: const TextStyle(
+                                  fontSize: 12.2,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.goldDeep,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: suggestions
+                              .map(
+                                (s) => ActionChip(
+                                  backgroundColor: AppColors.surface,
+                                  side:
+                                      const BorderSide(color: AppColors.border),
+                                  visualDensity: VisualDensity.compact,
+                                  label: Text(
+                                    s,
+                                    style: const TextStyle(
+                                      fontSize: 11.8,
+                                      color: AppColors.textPrimary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      _promptCtrl.text = s;
+                                      _promptCtrl.selection =
+                                          TextSelection.fromPosition(
+                                        TextPosition(offset: s.length),
+                                      );
+                                    });
+                                  },
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 Row(
                   children: [
@@ -379,14 +667,15 @@ class _StudioScreenState extends State<StudioScreen> {
                         initialValue: _selectedStyle,
                         decoration: const InputDecoration(
                           labelText: 'Phong cách',
-                          contentPadding:
-                              EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          contentPadding: EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
                         ),
                         isExpanded: true,
                         items: _cookingStyles
                             .map((s) => DropdownMenuItem(
                                   value: s,
-                                  child: Text(s, style: const TextStyle(fontSize: 13)),
+                                  child: Text(s,
+                                      style: const TextStyle(fontSize: 13)),
                                 ))
                             .toList(),
                         onChanged: (v) {
@@ -414,7 +703,7 @@ class _StudioScreenState extends State<StudioScreen> {
                                 : null,
                           ),
                           Text(
-                            '$_servings ${_isDrink ? 'ly' : 'phần'}',
+                            '$_servings $_servingUnit',
                             style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
@@ -435,7 +724,8 @@ class _StudioScreenState extends State<StudioScreen> {
                 const SizedBox(height: 10),
                 InkWell(
                   borderRadius: BorderRadius.circular(12),
-                  onTap: () => setState(() => _showTasteTuning = !_showTasteTuning),
+                  onTap: () =>
+                      setState(() => _showTasteTuning = !_showTasteTuning),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Row(
@@ -453,6 +743,24 @@ class _StudioScreenState extends State<StudioScreen> {
                             ),
                           ),
                         ),
+                        if (_isTasteModified)
+                          Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.goldSoft,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              'Đã chỉnh',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.goldDeep,
+                              ),
+                            ),
+                          ),
                         Icon(
                           _showTasteTuning
                               ? Icons.expand_less_rounded
@@ -466,46 +774,72 @@ class _StudioScreenState extends State<StudioScreen> {
                 if (_showTasteTuning) ...[
                   const SizedBox(height: 4),
                   _TasteSlider(
-                    label: 'Ngọt',
+                    label: isInfusion ? 'Ngọt êm' : 'Ngọt',
                     color: AppColors.sweet,
                     value: _targetTaste.sweet,
-                    onChanged: (v) =>
-                        setState(() => _targetTaste = _targetTaste.copyWith(sweet: v)),
+                    onChanged: (v) => setState(
+                        () => _targetTaste = _targetTaste.copyWith(sweet: v)),
                   ),
                   _TasteSlider(
-                    label: _isDrink ? 'Mặn cân vị' : 'Mặn',
+                    label: (isDrink || isInfusion) ? 'Mặn cân vị' : 'Mặn',
                     color: AppColors.salty,
                     value: _targetTaste.salty,
-                    onChanged: (v) =>
-                        setState(() => _targetTaste = _targetTaste.copyWith(salty: v)),
+                    onChanged: (v) => setState(
+                        () => _targetTaste = _targetTaste.copyWith(salty: v)),
                   ),
                   _TasteSlider(
-                    label: 'Chua',
+                    label: isInfusion ? 'Chua dịu' : 'Chua',
                     color: AppColors.sour,
                     value: _targetTaste.sour,
-                    onChanged: (v) =>
-                        setState(() => _targetTaste = _targetTaste.copyWith(sour: v)),
+                    onChanged: (v) => setState(
+                        () => _targetTaste = _targetTaste.copyWith(sour: v)),
                   ),
                   _TasteSlider(
-                    label: 'Đắng',
+                    label: isInfusion ? 'Đắng / Chát' : 'Đắng',
                     color: AppColors.bitter,
                     value: _targetTaste.bitter,
-                    onChanged: (v) =>
-                        setState(() => _targetTaste = _targetTaste.copyWith(bitter: v)),
+                    onChanged: (v) => setState(
+                        () => _targetTaste = _targetTaste.copyWith(bitter: v)),
                   ),
                   _TasteSlider(
-                    label: _isDrink ? 'Hậu vị sâu' : 'Umami',
+                    label: (isDrink || isInfusion) ? 'Hậu vị sâu' : 'Umami',
                     color: AppColors.umami,
                     value: _targetTaste.umami,
-                    onChanged: (v) =>
-                        setState(() => _targetTaste = _targetTaste.copyWith(umami: v)),
+                    onChanged: (v) => setState(
+                        () => _targetTaste = _targetTaste.copyWith(umami: v)),
                   ),
                   _TasteSlider(
-                    label: _isDrink ? 'Hương / Nồng độ' : 'Cay / Thơm / Béo',
+                    label: isInfusion
+                        ? 'Hương / Độ rượu'
+                        : (isDrink ? 'Hương / Nồng độ' : 'Cay / Thơm / Béo'),
                     color: AppColors.aroma,
                     value: _targetTaste.aroma,
-                    onChanged: (v) =>
-                        setState(() => _targetTaste = _targetTaste.copyWith(aroma: v)),
+                    onChanged: (v) => setState(
+                        () => _targetTaste = _targetTaste.copyWith(aroma: v)),
+                  ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      key: const Key('reset-taste-default-button'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: _isTasteModified
+                            ? AppColors.goldDeep
+                            : AppColors.textMuted,
+                        backgroundColor: _isTasteModified
+                            ? AppColors.goldSoft
+                            : AppColors.surfaceWarm,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                      ),
+                      onPressed: _resetTasteToDefault,
+                      icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                      label: const Text(
+                        'Trở về tỷ lệ mặc định',
+                        style: TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
                   ),
                 ],
                 const SizedBox(height: 14),
@@ -522,11 +856,18 @@ class _StudioScreenState extends State<StudioScreen> {
                               color: AppColors.goldBright,
                             ),
                           )
-                        : const Icon(Icons.auto_awesome_rounded, size: 20),
+                        : Icon(
+                            _imageBytes != null
+                                ? Icons.document_scanner_rounded
+                                : Icons.auto_awesome_rounded,
+                            size: 20,
+                          ),
                     label: Text(
                       widget.isGenerating
-                          ? 'Đang cân chỉnh tỷ lệ vàng...'
-                          : 'Tạo công thức chuẩn Tỷ lệ vàng',
+                          ? 'Đang phân tích & cân chỉnh tỷ lệ vàng...'
+                          : (_imageBytes != null
+                              ? 'Phân tích ảnh & Tạo công thức'
+                              : 'Tạo công thức chuẩn Tỷ lệ vàng'),
                     ),
                   ),
                 ),
@@ -536,19 +877,27 @@ class _StudioScreenState extends State<StudioScreen> {
         ),
         const SizedBox(height: 20),
 
-        // Sample Golden Ratio gallery (works offline!)
-        const Row(
+        // Sample Golden Ratio gallery filtered to active category
+        Row(
           children: [
-            Icon(Icons.menu_book_rounded, size: 19, color: AppColors.goldDeep),
-            SizedBox(width: 7),
-            Text(
-              'Bộ tỷ lệ vàng kinh điển (xem ngay)',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            const Icon(Icons.menu_book_rounded,
+                size: 19, color: AppColors.goldDeep),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                isInfusion
+                    ? 'Mẫu rượu ngâm Đông – Tây chuẩn (xem ngay)'
+                    : (isDrink
+                        ? 'Mẫu thức uống tỷ lệ vàng (xem ngay)'
+                        : 'Mẫu món ăn tỷ lệ vàng (xem ngay)'),
+                style:
+                    const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+              ),
             ),
           ],
         ),
         const SizedBox(height: 10),
-        ...widget.sampleRecipes.map((r) => Padding(
+        ...samplesToShow.map((r) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Card(
                 child: InkWell(
@@ -563,14 +912,24 @@ class _StudioScreenState extends State<StudioScreen> {
                           height: 48,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: r.isDrink ? AppColors.herbSoft : AppColors.goldSoft,
+                            color: r.isInfusion
+                                ? const Color(0xFFF4E4E2)
+                                : (r.isDrink
+                                    ? AppColors.herbSoft
+                                    : AppColors.goldSoft),
                             borderRadius: BorderRadius.circular(14),
                           ),
                           child: Icon(
-                            r.isDrink
-                                ? Icons.local_bar_rounded
-                                : Icons.restaurant_rounded,
-                            color: r.isDrink ? AppColors.herb : AppColors.goldDeep,
+                            r.isInfusion
+                                ? Icons.wine_bar_rounded
+                                : (r.isDrink
+                                    ? Icons.local_bar_rounded
+                                    : Icons.restaurant_rounded),
+                            color: r.isInfusion
+                                ? AppColors.terracotta
+                                : (r.isDrink
+                                    ? AppColors.herb
+                                    : AppColors.goldDeep),
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -639,7 +998,7 @@ class _ModeTab extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
         decoration: BoxDecoration(
           color: selected ? const Color(0xFFFBE7B5) : Colors.transparent,
           borderRadius: BorderRadius.circular(11),
@@ -649,16 +1008,20 @@ class _ModeTab extends StatelessWidget {
           children: [
             Icon(
               icon,
-              size: 17,
+              size: 16,
               color: selected ? AppColors.espresso : Colors.white70,
             ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w800,
-                color: selected ? AppColors.espresso : Colors.white70,
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: selected ? AppColors.espresso : Colors.white70,
+                ),
               ),
             ),
           ],
@@ -686,7 +1049,7 @@ class _TasteSlider extends StatelessWidget {
     return Row(
       children: [
         SizedBox(
-          width: 105,
+          width: 108,
           child: Text(
             label,
             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),

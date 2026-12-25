@@ -28,6 +28,7 @@ class LibrarySettingsScreen extends StatefulWidget {
 
 class _LibrarySettingsScreenState extends State<LibrarySettingsScreen> {
   late TextEditingController _apiKeyCtrl;
+  final TextEditingController _searchCtrl = TextEditingController();
   late String _textModel;
   late String _ttsModel;
   late String _voiceName;
@@ -35,7 +36,8 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen> {
   bool _testing = false;
   String? _testMessage;
   bool _testOk = false;
-  String _filter = 'all'; // all | food | drink
+  String _filter = 'all'; // all | food | drink | infusion
+  String _query = '';
 
   static const _textModels = [
     ('gemini-4-hydrogen', 'Gemini 4 Hydrogen (Khuyên dùng · nhanh & cân bằng)'),
@@ -82,6 +84,7 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen> {
   @override
   void dispose() {
     _apiKeyCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -133,15 +136,20 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final q = _query.trim().toLowerCase();
     final combined = [
       ...widget.savedRecipes,
       ...widget.sampleRecipes.where(
         (s) => !widget.savedRecipes.any((r) => r.id == s.id),
       ),
     ].where((r) {
-      if (_filter == 'food') return !r.isDrink;
-      if (_filter == 'drink') return r.isDrink;
-      return true;
+      if (_filter != 'all' && r.category != _filter) return false;
+      if (q.isEmpty) return true;
+      final inTitle = r.title.toLowerCase().contains(q);
+      final inCuisine = r.cuisine.toLowerCase().contains(q);
+      final inIng =
+          r.ingredients.any((i) => i.name.toLowerCase().contains(q));
+      return inTitle || inCuisine || inIng;
     }).toList();
 
     return ListView(
@@ -172,7 +180,8 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen> {
                         children: [
                           const Text(
                             'Cấu hình Gemini API',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w800),
                           ),
                           Text(
                             widget.settings.hasApiKey
@@ -202,22 +211,27 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen> {
                       icon: Icon(_obscureKey
                           ? Icons.visibility_rounded
                           : Icons.visibility_off_rounded),
-                      onPressed: () => setState(() => _obscureKey = !_obscureKey),
+                      onPressed: () =>
+                          setState(() => _obscureKey = !_obscureKey),
                     ),
                   ),
                 ),
                 const SizedBox(height: 6),
                 const Text(
                   'Lấy key tại aistudio.google.com/apikey. Key chỉ lưu trên thiết bị cá nhân này, không gửi tới máy chủ trung gian nào.',
-                  style: TextStyle(fontSize: 11.8, color: AppColors.textSecondary, height: 1.38),
+                  style: TextStyle(
+                      fontSize: 11.8,
+                      color: AppColors.textSecondary,
+                      height: 1.38),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: _textModel,
                   isExpanded: true,
                   decoration: const InputDecoration(
-                    labelText: 'Model tạo công thức & chat',
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    labelText: 'Model tạo công thức, phân tích ảnh & chat',
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   ),
                   items: _textModels
                       .map((m) => DropdownMenuItem(
@@ -241,8 +255,8 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen> {
                         isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Model giọng đọc (TTS)',
-                          contentPadding:
-                              EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          contentPadding: EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
                         ),
                         items: _ttsModels
                             .map((m) => DropdownMenuItem(
@@ -265,13 +279,14 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen> {
                         isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Giọng đọc',
-                          contentPadding:
-                              EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          contentPadding: EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
                         ),
                         items: _voices
                             .map((v) => DropdownMenuItem(
                                   value: v,
-                                  child: Text(v, style: const TextStyle(fontSize: 13)),
+                                  child: Text(v,
+                                      style: const TextStyle(fontSize: 13)),
                                 ))
                             .toList(),
                         onChanged: (v) {
@@ -330,7 +345,7 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen> {
         ),
         const SizedBox(height: 22),
 
-        // Saved Recipes Library
+        // Saved Recipes Library + Search + Filter
         Row(
           children: [
             const Expanded(
@@ -341,110 +356,169 @@ class _LibrarySettingsScreenState extends State<LibrarySettingsScreen> {
             ),
             Text(
               '${combined.length} công thức',
-              style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+              style: const TextStyle(
+                  fontSize: 12.5, color: AppColors.textSecondary),
             ),
           ],
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _query = v),
+          decoration: InputDecoration(
+            hintText: 'Tìm theo tên món, vùng ẩm thực hoặc nguyên liệu...',
+            prefixIcon:
+                const Icon(Icons.search_rounded, color: AppColors.textMuted),
+            suffixIcon: _query.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear_rounded, size: 18),
+                    onPressed: () {
+                      _searchCtrl.clear();
+                      setState(() => _query = '');
+                    },
+                  )
+                : null,
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          ),
         ),
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
+          runSpacing: 6,
           children: [
-            ChoiceChip(
-              label: const Text('Tất cả'),
+            _FilterChip(
+              label: 'Tất cả',
               selected: _filter == 'all',
-              selectedColor: AppColors.espresso,
-              labelStyle: TextStyle(
-                color: _filter == 'all' ? Colors.white : AppColors.textPrimary,
-                fontWeight: FontWeight.w600,
-              ),
-              showCheckmark: false,
-              onSelected: (_) => setState(() => _filter = 'all'),
+              onTap: () => setState(() => _filter = 'all'),
             ),
-            ChoiceChip(
-              label: const Text('Món ăn'),
+            _FilterChip(
+              label: 'Món ăn',
               selected: _filter == 'food',
-              selectedColor: AppColors.espresso,
-              labelStyle: TextStyle(
-                color: _filter == 'food' ? Colors.white : AppColors.textPrimary,
-                fontWeight: FontWeight.w600,
-              ),
-              showCheckmark: false,
-              onSelected: (_) => setState(() => _filter = 'food'),
+              onTap: () => setState(() => _filter = 'food'),
             ),
-            ChoiceChip(
-              label: const Text('Thức uống'),
+            _FilterChip(
+              label: 'Thức uống',
               selected: _filter == 'drink',
-              selectedColor: AppColors.espresso,
-              labelStyle: TextStyle(
-                color: _filter == 'drink' ? Colors.white : AppColors.textPrimary,
-                fontWeight: FontWeight.w600,
-              ),
-              showCheckmark: false,
-              onSelected: (_) => setState(() => _filter = 'drink'),
+              onTap: () => setState(() => _filter = 'drink'),
+            ),
+            _FilterChip(
+              label: 'Ngâm rượu',
+              selected: _filter == 'infusion',
+              onTap: () => setState(() => _filter = 'infusion'),
             ),
           ],
         ),
         const SizedBox(height: 10),
-        ...combined.map((r) {
-          final isUserSaved = widget.savedRecipes.any((x) => x.id == r.id);
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Card(
-              child: ListTile(
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                leading: Container(
-                  width: 44,
-                  height: 44,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: r.isDrink ? AppColors.herbSoft : AppColors.goldSoft,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    r.isDrink ? Icons.local_bar_rounded : Icons.restaurant_rounded,
-                    color: r.isDrink ? AppColors.herb : AppColors.goldDeep,
-                    size: 22,
-                  ),
-                ),
-                title: Text(
-                  r.title,
-                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      r.goldenRatioFormula,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.goldDeep,
-                      ),
-                    ),
-                    Text(
-                      '${r.cuisine} · ${isUserSaved ? 'Đã lưu' : 'Mẫu chuẩn'}',
-                      style: const TextStyle(
-                          fontSize: 11.5, color: AppColors.textSecondary),
-                    ),
-                  ],
-                ),
-                trailing: isUserSaved
-                    ? IconButton(
-                        icon: const Icon(Icons.delete_outline_rounded,
-                            color: AppColors.textMuted),
-                        onPressed: () => widget.onDeleteSaved(r.id),
-                      )
-                    : const Icon(Icons.chevron_right_rounded,
-                        color: AppColors.textMuted),
-                onTap: () => widget.onOpenRecipe(r),
+        if (combined.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(
+              child: Text(
+                'Không tìm thấy công thức phù hợp.',
+                style: TextStyle(color: AppColors.textMuted),
               ),
             ),
-          );
-        }),
+          )
+        else
+          ...combined.map((r) {
+            final isUserSaved = widget.savedRecipes.any((x) => x.id == r.id);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Card(
+                child: ListTile(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  leading: Container(
+                    width: 44,
+                    height: 44,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: r.isInfusion
+                          ? const Color(0xFFF4E4E2)
+                          : (r.isDrink
+                              ? AppColors.herbSoft
+                              : AppColors.goldSoft),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      r.isInfusion
+                          ? Icons.wine_bar_rounded
+                          : (r.isDrink
+                              ? Icons.local_bar_rounded
+                              : Icons.restaurant_rounded),
+                      color: r.isInfusion
+                          ? AppColors.terracotta
+                          : (r.isDrink ? AppColors.herb : AppColors.goldDeep),
+                      size: 22,
+                    ),
+                  ),
+                  title: Text(
+                    r.title,
+                    style: const TextStyle(
+                        fontSize: 14.5, fontWeight: FontWeight.w800),
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        r.goldenRatioFormula,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.goldDeep,
+                        ),
+                      ),
+                      Text(
+                        '${r.cuisine} · ${isUserSaved ? 'Đã lưu' : 'Mẫu chuẩn'}',
+                        style: const TextStyle(
+                            fontSize: 11.5, color: AppColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                  trailing: isUserSaved
+                      ? IconButton(
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              color: AppColors.textMuted),
+                          onPressed: () => widget.onDeleteSaved(r.id),
+                        )
+                      : const Icon(Icons.chevron_right_rounded,
+                          color: AppColors.textMuted),
+                  onTap: () => widget.onOpenRecipe(r),
+                ),
+              ),
+            );
+          }),
       ],
+    );
+  }
+}
+
+class _FilterChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _FilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      selectedColor: AppColors.espresso,
+      labelStyle: TextStyle(
+        color: selected ? Colors.white : AppColors.textPrimary,
+        fontWeight: FontWeight.w600,
+      ),
+      showCheckmark: false,
+      onSelected: (_) => onTap(),
     );
   }
 }
